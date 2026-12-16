@@ -29,7 +29,8 @@
 ## 현재 진행 상태
 
 - 완료: 요구사항·API·ERD·아키텍처 문서
-- 진행: Spring Boot 프로젝트 골격, PostgreSQL 스키마와 Flyway 초기 마이그레이션, PostgreSQL Compose 구성, 서울 API 수집·검증(작성 중)
+- 완료: Spring Boot 골격, PostgreSQL 스키마와 Flyway 초기 마이그레이션, PostgreSQL Compose 구성
+- 완료: 서울 API 수집·검증 (`POST /api/v1/ingest`) — 실데이터 수집 확인, [테스트 기록](test-reports/2026-12-16_실데이터_수집_테스트.md)
 - 대기: 스냅샷 조회 API, 리포트 Job과 워커
 
 ## 로컬 시작

@@ -1,6 +1,6 @@
 package com.saeyeon.airbriefing.ingest;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -31,14 +31,17 @@ public class IngestService {
     private final JdbcTemplate jdbc;
     private final RestClient restClient;
     private final String apiKey;
+    private final String baseUrl;
 
-    public IngestService(JdbcTemplate jdbc, @Value("${seoul.openapi.key:}") String apiKey) {
+    public IngestService(JdbcTemplate jdbc, @Value("${seoul.openapi.key:}") String apiKey,
+                         @Value("${seoul.openapi.base-url:http://openapi.seoul.go.kr:8088}") String baseUrl) {
         this.jdbc = jdbc;
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(10));
         this.restClient = RestClient.builder().requestFactory(factory).build();
         this.apiKey = apiKey;
+        this.baseUrl = baseUrl;
     }
 
     @Transactional
@@ -48,9 +51,11 @@ public class IngestService {
         }
         JsonNode payload = fetch();
         JsonNode service = payload.path("ListAirQualityByDistrictService");
-        String resultCode = service.path("RESULT").path("CODE").asText("");
+        // 인증키 오류 등은 서비스 이름 없이 최상위 RESULT로 온다
+        JsonNode result = service.has("RESULT") ? service.path("RESULT") : payload.path("RESULT");
+        String resultCode = result.path("CODE").asString("");
         if (!"INFO-000".equals(resultCode)) {
-            String code = resultCode.contains("AUTH") || resultCode.contains("KEY")
+            String code = "INFO-100".equals(resultCode) || resultCode.contains("AUTH") || resultCode.contains("KEY")
                     ? "SEOUL_AUTH_ERROR" : "SEOUL_API_ERROR";
             throw new IngestException(code, HttpStatus.BAD_GATEWAY);
         }
@@ -93,8 +98,7 @@ public class IngestService {
     }
 
     private JsonNode fetch() {
-        String uri = UriComponentsBuilder.newInstance().scheme("http").host("openapi.seoul.go.kr")
-                .port(8088).pathSegment(apiKey, "json", "ListAirQualityByDistrictService", "1", "25")
+        String uri = UriComponentsBuilder.fromUriString(baseUrl).pathSegment(apiKey, "json", "ListAirQualityByDistrictService", "1", "25")
                 .build().toUriString();
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
@@ -127,12 +131,14 @@ public class IngestService {
 
     private AirRow parse(JsonNode row) {
         try {
-            String district = required(row, "MSRSTE_NM");
-            String measuredAt = required(row, "MSRDT");
-            String grade = required(row, "IDEX_NM");
-            BigDecimal index = new BigDecimal(required(row, "IDEX_MVL"));
-            return new AirRow(district, measuredAt, grade, index, optional(row,"PM10"), optional(row,"PM25"),
-                    optional(row,"O3"), optional(row,"NO2"), optional(row,"CO"), optional(row,"SO2"), text(row,"POLLUTANT"));
+            // 서울시 ListAirQualityByDistrictService 응답 필드 (2026-12 실제 응답 기준)
+            String district = required(row, "MSRSTN_NM");     // 측정소(자치구)
+            String measuredAt = required(row, "MSRMT_YMD");    // 측정 일시 yyyyMMddHHmm
+            String grade = required(row, "CAI_GRD");           // 통합대기환경지수 등급
+            BigDecimal index = new BigDecimal(required(row, "CAI"));
+            return new AirRow(district, measuredAt, grade, index, optional(row, "PM"), optional(row, "FPM"),
+                    optional(row, "OZON"), optional(row, "NTDX"), optional(row, "CBMX"), optional(row, "SPDX"),
+                    text(row, "CRST_SBSTN"));
         } catch (RuntimeException exception) {
             return null;
         }
@@ -144,9 +150,12 @@ public class IngestService {
         return value;
     }
 
+    /** 측정소 점검 중에는 값이 "점검중"으로 온다. '-'·빈 값과 같이 결측(null)으로 본다. */
+    private static final Set<String> MISSING_MARKERS = Set.of("-", "점검중");
+
     private String text(JsonNode row, String key) {
-        String value = row.path(key).asText("").trim();
-        return value.isEmpty() || "-".equals(value) ? null : value;
+        String value = row.path(key).asString("").trim();
+        return value.isEmpty() || MISSING_MARKERS.contains(value) ? null : value;
     }
 
     private BigDecimal optional(JsonNode row, String key) {
