@@ -26,6 +26,35 @@
 | 로컬 인프라 | Docker Compose |
 | API | REST, JSON, Swagger UI |
 
+## 현재 진행 상태
+
+- 완료: 요구사항·API·ERD·아키텍처 문서
+- 진행: Spring Boot 프로젝트 골격, PostgreSQL 스키마와 Flyway 초기 마이그레이션, PostgreSQL Compose 구성, 서울 API 수집·검증(작성 중)
+- 대기: 스냅샷 조회 API, 리포트 Job과 워커
+
+## 로컬 시작
+
+필요 항목: Java 21, Maven 3.6.3 이상, Docker Compose
+
+1. 저장소 루트에서 `.env.example`을 복사해 `.env`를 만들고 로컬 값을 설정합니다. `POSTGRES_PASSWORD`와 `DB_PASSWORD`는 같은 값으로 설정합니다. Docker Compose가 이 파일을 읽습니다.
+2. PostgreSQL을 시작합니다.
+
+   ```bash
+   docker compose up -d postgres
+   ```
+
+3. Maven은 `.env`를 자동으로 읽지 않습니다. PowerShell에서 DB 접속 값과 발급받은 서울 API 키를 환경변수로 설정한 뒤 백엔드를 실행합니다. 시작할 때 Flyway가 `backend/src/main/resources/db/migration`의 마이그레이션을 적용합니다.
+
+   ```bash
+   $env:DB_URL = "jdbc:postgresql://localhost:5432/airbriefing"
+   $env:DB_USERNAME = "airbriefing"
+   $env:DB_PASSWORD = "로컬 DB 비밀번호"
+   $env:SEOUL_OPENAPI_KEY = "발급받은 일반 인증키"
+   mvn -f backend/pom.xml spring-boot:run
+   ```
+
+현재 Compose 파일은 PostgreSQL만 실행합니다. API 컨테이너 구성과 통합 실행은 후속 작업입니다.
+
 ## 구현 목표
 
 1. **외부 데이터 수집** — Spring Boot 서버에서 서울 열린데이터광장 API 호출. 연결·응답 시간 제한 및 타임아웃·서버 오류 재시도 적용.
