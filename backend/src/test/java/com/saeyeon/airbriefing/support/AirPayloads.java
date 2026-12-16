@@ -41,6 +41,13 @@ public final class AirPayloads {
         return rows;
     }
 
+    /** 측정 시각만 바꾼 25개 구 정상 데이터 (예: 다음 시간 측정분). */
+    public static List<Map<String, String>> validRows(String measuredAt) {
+        List<Map<String, String>> rows = validRows();
+        rows.forEach(r -> r.put("MSRMT_YMD", measuredAt));
+        return rows;
+    }
+
     public static String ok(List<Map<String, String>> rows) {
         String body = rows.stream().map(AirPayloads::json).collect(Collectors.joining(","));
         return "{\"ListAirQualityByDistrictService\":{\"list_total_count\":" + rows.size()

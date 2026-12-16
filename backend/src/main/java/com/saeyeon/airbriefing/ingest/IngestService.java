@@ -20,7 +20,12 @@ import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -78,12 +83,23 @@ public class IngestService {
         OffsetDateTime collectedAt = OffsetDateTime.now(ZoneOffset.UTC);
         BigDecimal rate = total == 0 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(rejected).divide(BigDecimal.valueOf(total), 4, RoundingMode.HALF_UP);
+        // 서울시는 1시간마다 갱신하므로 그 사이에 다시 수집하면 같은 측정분이 온다.
+        // 측정 시각 + 내용 해시가 같으면 새로 저장하지 않고, 값이 바뀌었으면(원천 정정) 새 스냅샷으로 남긴다.
+        String measuredAt = accepted.stream().map(AirRow::measuredAt).max(Comparator.naturalOrder()).orElseThrow();
+        String contentHash = contentHash(accepted);
         try {
-            Long id = jdbc.queryForObject("""
-                    INSERT INTO snapshots (collected_at,total_rows,accepted_rows,rejected_rows,reject_rate,source,raw_result_code)
-                    VALUES (?,?,?,?,?,?,?) RETURNING id
+            List<Long> inserted = jdbc.queryForList("""
+                    INSERT INTO snapshots (collected_at,total_rows,accepted_rows,rejected_rows,reject_rate,source,
+                                           raw_result_code,measured_at_raw,content_hash)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT (measured_at_raw, content_hash) DO NOTHING
+                    RETURNING id
                     """, Long.class, Timestamp.from(collectedAt.toInstant()), total, accepted.size(), rejected,
-                    rate, SOURCE, resultCode);
+                    rate, SOURCE, resultCode, measuredAt, contentHash);
+            if (inserted.isEmpty()) {
+                return existing(measuredAt, contentHash);
+            }
+            long id = inserted.get(0);
             for (AirRow row : accepted) {
                 jdbc.update("""
                         INSERT INTO snapshot_rows (snapshot_id,district_name,measured_at_raw,grade,index_value,pm10,pm25,o3,no2,co,so2,pollutant)
@@ -91,10 +107,41 @@ public class IngestService {
                         """, id, row.districtName(), row.measuredAt(), row.grade(), row.indexValue(), row.pm10(),
                         row.pm25(), row.o3(), row.no2(), row.co(), row.so2(), row.pollutant());
             }
-            return new IngestResponse(id, collectedAt, total, accepted.size(), rejected, rate);
+            return new IngestResponse(id, true, measuredAt, collectedAt, total, accepted.size(), rejected, rate);
         } catch (DataAccessException exception) {
             throw new IngestException("INGEST_FAILED", HttpStatus.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    private IngestResponse existing(String measuredAt, String contentHash) {
+        return jdbc.queryForObject("""
+                SELECT id, collected_at, total_rows, accepted_rows, rejected_rows, reject_rate
+                FROM snapshots WHERE measured_at_raw = ? AND content_hash = ?
+                """, (rs, i) -> new IngestResponse(rs.getLong("id"), false, measuredAt,
+                        rs.getObject("collected_at", OffsetDateTime.class), rs.getInt("total_rows"),
+                        rs.getInt("accepted_rows"), rs.getInt("rejected_rows"), rs.getBigDecimal("reject_rate")),
+                measuredAt, contentHash);
+    }
+
+    /** 정상 행을 자치구 순으로 정렬해 값 전체를 이어 붙인 SHA-256. 숫자는 0.50과 0.5가 같게 정규화한다. */
+    static String contentHash(List<AirRow> rows) {
+        StringBuilder text = new StringBuilder();
+        rows.stream().sorted(Comparator.comparing(AirRow::districtName)).forEach(r -> text
+                .append(r.districtName()).append('|').append(r.measuredAt()).append('|').append(r.grade()).append('|')
+                .append(num(r.indexValue())).append('|').append(num(r.pm10())).append('|').append(num(r.pm25()))
+                .append('|').append(num(r.o3())).append('|').append(num(r.no2())).append('|').append(num(r.co()))
+                .append('|').append(num(r.so2())).append('|').append(r.pollutant() == null ? "" : r.pollutant())
+                .append('\n'));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String num(BigDecimal value) {
+        return value == null ? "" : value.stripTrailingZeros().toPlainString();
     }
 
     private JsonNode fetch() {
@@ -163,7 +210,7 @@ public class IngestService {
         return value == null ? null : new BigDecimal(value);
     }
 
-    private record AirRow(String districtName, String measuredAt, String grade, BigDecimal indexValue,
+    record AirRow(String districtName, String measuredAt, String grade, BigDecimal indexValue,
                           BigDecimal pm10, BigDecimal pm25, BigDecimal o3, BigDecimal no2,
                           BigDecimal co, BigDecimal so2, String pollutant) {}
 }

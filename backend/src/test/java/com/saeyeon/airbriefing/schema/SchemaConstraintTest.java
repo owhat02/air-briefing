@@ -108,4 +108,20 @@ class SchemaConstraintTest extends PostgresTestBase {
         org.assertj.core.api.Assertions.assertThat(
                 jdbc.queryForObject("SELECT count(*) FROM report_jobs", Integer.class)).isZero();
     }
+
+    @Test
+    void 측정_시각과_내용_해시가_같은_스냅샷은_두_번_저장되지_않는다() {
+        String insert = """
+                INSERT INTO snapshots (collected_at,total_rows,accepted_rows,rejected_rows,reject_rate,source,measured_at_raw,content_hash)
+                VALUES (now(),1,1,0,0,'TEST',?,?)
+                """;
+        String hash = "a".repeat(64);
+        jdbc.update(insert, "202612161400", hash);
+
+        assertThatThrownBy(() -> jdbc.update(insert, "202612161400", hash))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_snapshots_measurement_content");
+        assertThatCode(() -> jdbc.update(insert, "202612161400", "b".repeat(64))).doesNotThrowAnyException();
+        assertThatCode(() -> jdbc.update(insert, "202612161500", hash)).doesNotThrowAnyException();
+    }
 }

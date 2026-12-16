@@ -95,15 +95,76 @@ class IngestServiceTest extends PostgresTestBase {
     }
 
     @Test
-    void 수집할_때마다_스냅샷을_덮어쓰지_않고_새로_쌓는다() {
-        SEOUL.reply(200, AirPayloads.ok(validRows())).reply(200, AirPayloads.ok(validRows()));
+    void 다음_측정분은_기존_스냅샷을_덮어쓰지_않고_새로_쌓는다() {
+        SEOUL.reply(200, AirPayloads.ok(validRows("202612161400")))
+             .reply(200, AirPayloads.ok(validRows("202612161500")));
 
-        long first = ingestService.ingest().snapshotId();
-        long second = ingestService.ingest().snapshotId();
+        IngestResponse first = ingestService.ingest();
+        IngestResponse second = ingestService.ingest();
 
-        assertThat(second).isNotEqualTo(first);
+        assertThat(first.created()).isTrue();
+        assertThat(second.created()).isTrue();
+        assertThat(second.snapshotId()).isNotEqualTo(first.snapshotId());
+        assertThat(second.measuredAt()).isEqualTo("202612161500");
         assertThat(count("snapshots")).isEqualTo(2);
         assertThat(count("snapshot_rows")).isEqualTo(50);
+    }
+
+    @Test
+    void 같은_측정분을_다시_수집하면_저장하지_않고_기존_스냅샷을_돌려준다() {
+        SEOUL.reply(200, AirPayloads.ok(validRows())).reply(200, AirPayloads.ok(validRows()));
+
+        IngestResponse first = ingestService.ingest();
+        IngestResponse again = ingestService.ingest();
+
+        assertThat(first.created()).isTrue();
+        assertThat(again.created()).isFalse();
+        assertThat(again.snapshotId()).isEqualTo(first.snapshotId());
+        assertThat(again.acceptedRows()).isEqualTo(25);
+        assertThat(count("snapshots")).isEqualTo(1);
+        assertThat(count("snapshot_rows")).isEqualTo(25);
+    }
+
+    @Test
+    void 같은_측정분이라도_값이_정정되면_새_스냅샷으로_남긴다() {
+        List<Map<String, String>> corrected = validRows();
+        corrected.get(0).put("PM", "41");
+        SEOUL.reply(200, AirPayloads.ok(validRows())).reply(200, AirPayloads.ok(corrected));
+
+        IngestResponse first = ingestService.ingest();
+        IngestResponse second = ingestService.ingest();
+
+        assertThat(second.created()).isTrue();
+        assertThat(second.measuredAt()).isEqualTo(first.measuredAt());
+        assertThat(count("snapshots")).isEqualTo(2);
+        assertThat(jdbc.queryForList(
+                "SELECT pm10 FROM snapshot_rows WHERE district_name = '종로구' ORDER BY snapshot_id", BigDecimal.class))
+                .extracting(BigDecimal::toPlainString).containsExactly("38.00", "41.00");
+    }
+
+    @Test
+    void 숫자_표기만_다르면_같은_내용으로_본다() {
+        List<Map<String, String>> sameValue = validRows();
+        sameValue.forEach(r -> r.put("CBMX", "0.50"));
+        SEOUL.reply(200, AirPayloads.ok(validRows())).reply(200, AirPayloads.ok(sameValue));
+
+        ingestService.ingest();
+        IngestResponse again = ingestService.ingest();
+
+        assertThat(again.created()).isFalse();
+        assertThat(count("snapshots")).isEqualTo(1);
+    }
+
+    @Test
+    void 측정_시각이_섞이면_가장_늦은_시각을_스냅샷_측정_시각으로_쓴다() {
+        List<Map<String, String>> rows = validRows("202612161500");
+        rows.get(3).put("MSRMT_YMD", "202612161400");
+        SEOUL.reply(200, AirPayloads.ok(rows));
+
+        IngestResponse response = ingestService.ingest();
+
+        assertThat(response.measuredAt()).isEqualTo("202612161500");
+        assertThat(jdbc.queryForObject("SELECT measured_at_raw FROM snapshots", String.class)).isEqualTo("202612161500");
     }
 
     @Test
@@ -190,5 +251,16 @@ class IngestServiceTest extends PostgresTestBase {
         assertThat(response.rejectedRows()).isEqualTo(2);
         assertThat(jdbc.queryForList("SELECT district_name FROM snapshot_rows", String.class))
                 .doesNotContain("성북구", "양천구").contains("종로구", "강남구");
+    }
+
+    @Autowired
+    IngestController ingestController;
+
+    @Test
+    void 새_스냅샷은_201_이미_있는_측정분은_200으로_응답한다() {
+        SEOUL.reply(200, AirPayloads.ok(validRows())).reply(200, AirPayloads.ok(validRows()));
+
+        assertThat(ingestController.ingest().getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(ingestController.ingest().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 }
