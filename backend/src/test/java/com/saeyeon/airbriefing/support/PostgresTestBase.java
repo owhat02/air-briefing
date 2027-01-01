@@ -27,6 +27,7 @@ public abstract class PostgresTestBase {
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> System.getenv().getOrDefault(
                 "TEST_DB_URL", "jdbc:postgresql://localhost:5432/airbriefing_test"));
+        registry.add("report.worker.enabled", () -> "false");
         registry.add("seoul.openapi.key", () -> "test-key");
         registry.add("seoul.openapi.base-url", SEOUL::baseUrl);
     }
