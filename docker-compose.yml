@@ -1,3 +1,6 @@
+# 폴더 이름이 한글이면 프로젝트 이름을 만들지 못하므로 직접 지정한다
+name: airbriefing
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -16,6 +19,22 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    build: ./backend
+    container_name: air-briefing-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-airbriefing}
+      DB_USERNAME: ${POSTGRES_USER:-airbriefing}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SEOUL_OPENAPI_KEY: ${SEOUL_OPENAPI_KEY:-}
+    ports:
+      # 인증이 없는 API라 내 PC에서만 접속할 수 있게 한다
+      - "127.0.0.1:${API_PORT:-8080}:8080"
 
 volumes:
   air-briefing-postgres-data:
