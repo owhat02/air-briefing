@@ -5,7 +5,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-@RestControllerAdvice
+/** 수집 API에만 적용한다. 범위를 좁히지 않으면 다른 API의 400·404까지 INGEST_FAILED 500이 된다. */
+@RestControllerAdvice(assignableTypes = IngestController.class)
 public class IngestErrorHandler {
     public record ErrorResponse(String code) {}
 
