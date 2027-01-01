@@ -31,30 +31,47 @@
 - 완료: 요구사항·API·ERD·아키텍처 문서
 - 완료: Spring Boot 골격, PostgreSQL 스키마와 Flyway 초기 마이그레이션, PostgreSQL Compose 구성
 - 완료: 서울 API 수집·검증 (`POST /api/v1/ingest`) — 실데이터 수집 확인, [테스트 기록](test-reports/2026-12-16_실데이터_수집_테스트.md)
-- 대기: 스냅샷 조회 API, 리포트 Job과 워커
+- 완료: 스냅샷 조회 API, 리포트 작업과 워커, Swagger UI, API·DB 통합 실행 — [테스트 기록](test-reports/2027-01-01_리포트_작업_테스트.md)
+
+## 확인한 수치
+
+| 항목 | 결과 (2027-01-01) |
+|---|---|
+| 자동 테스트 | 43개 통과 |
+| 실데이터 수집 | 25행 중 24행 저장, 탈락률 4% |
+| 같은 스냅샷에 리포트 20건 동시 요청 | 작업 1개 |
 
 ## 로컬 시작
 
-필요 항목: Java 21, Maven 3.6.3 이상, Docker Compose
+필요 항목: Docker Compose, 서울 열린데이터광장 인증키
 
-1. 저장소 루트에서 `.env.example`을 복사해 `.env`를 만들고 로컬 값을 설정합니다. `POSTGRES_PASSWORD`와 `DB_PASSWORD`는 같은 값으로 설정합니다. Docker Compose가 이 파일을 읽습니다.
-2. PostgreSQL을 시작합니다.
-
-   ```bash
-   docker compose up -d postgres
-   ```
-
-3. Maven은 `.env`를 자동으로 읽지 않습니다. PowerShell에서 DB 접속 값과 발급받은 서울 API 키를 환경변수로 설정한 뒤 백엔드를 실행합니다. 시작할 때 Flyway가 `backend/src/main/resources/db/migration`의 마이그레이션을 적용합니다.
+1. `.env.example`을 복사해 `.env`를 만들고 `POSTGRES_PASSWORD`와 `SEOUL_OPENAPI_KEY`를 설정합니다.
+2. API와 PostgreSQL을 함께 실행합니다.
 
    ```bash
-   $env:DB_URL = "jdbc:postgresql://localhost:5432/airbriefing"
-   $env:DB_USERNAME = "airbriefing"
-   $env:DB_PASSWORD = "로컬 DB 비밀번호"
-   $env:SEOUL_OPENAPI_KEY = "발급받은 일반 인증키"
-   mvn -f backend/pom.xml spring-boot:run
+   docker compose up -d --build
    ```
 
-현재 Compose 파일은 PostgreSQL만 실행합니다. API 컨테이너 구성과 통합 실행은 후속 작업입니다.
+3. http://localhost:8080/swagger-ui.html 에서 아래 순서로 호출합니다.
+
+| 순서 | API | 내용 |
+|---|---|---|
+| 1 | `POST /api/v1/ingest` | 수집하고 `snapshotId` 확인 |
+| 2 | `GET /api/v1/snapshots?date=YYYY-MM-DD` | 날짜별 스냅샷 (한국 시간 기준) |
+| 3 | `POST /api/v1/reports` | 브리핑 작업 요청 |
+| 4 | `GET /api/v1/jobs/{jobId}` | 작업 상태와 브리핑 결과 |
+
+## 테스트
+
+필요 항목: Java 21, Maven 3.6.3 이상. 테스트 전용 DB를 사용하며 실행할 때마다 내용을 비웁니다.
+
+```bash
+docker compose up -d postgres
+# 처음 한 번만
+docker exec air-briefing-postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE airbriefing_test"'
+# DB_USERNAME, DB_PASSWORD 환경변수를 설정한 뒤
+mvn -f backend/pom.xml test
+```
 
 ## 구현 목표
 
