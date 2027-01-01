@@ -1,0 +1,24 @@
+# Project docs are local-only
+/docs/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+
+# Java/Gradle output
+target/
+build/
+/.gradle/
+
+# Local Codex/Cursor rules
+.cursor/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+/logs/
